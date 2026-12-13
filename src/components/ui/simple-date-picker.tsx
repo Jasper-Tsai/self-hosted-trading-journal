@@ -41,7 +41,8 @@ export function SimpleDatePicker({ selectedDate, onDateChange, className }: Simp
       <input
         type="date"
         value={selectedDate}
-        onChange={(e) => onDateChange(e.target.value)}
+        aria-label="Journal date"
+        onChange={(e) => { if (e.target.value) onDateChange(e.target.value); }}
         className="px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
       />
       <Button

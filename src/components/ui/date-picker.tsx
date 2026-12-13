@@ -2,7 +2,25 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Button } from './button';
-import { getTodayString, getYesterdayString, getWeekdayLabel, getChicagoDateString, parseDateString } from '@/lib/utils';
+import { getTodayString, getWeekdayLabel, getChicagoDateString, parseDateString } from '@/lib/utils';
+
+// Keep today's and yesterday's weekday slots, then the five prior weekdays.
+// Anchor the whole list to one Chicago date, even if the menu opens at midnight.
+export function getQuickDateOptions(today: string) {
+  const options: { label: string; date: string }[] = [];
+  const mondayOffset = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7;
+  // Today + yesterday + one full week always contains the five earlier weekdays.
+  for (let daysAgo = 0; daysAgo < 2 + 7; daysAgo++) {
+    const date = getChicagoDateString(-daysAgo, today);
+    const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
+    if (dow === 0 || dow === 6) continue;
+    const weekday = getWeekdayLabel(date);
+    const label = daysAgo === 0 ? 'today' : daysAgo === 1 ? 'yesterday'
+      : daysAgo > mondayOffset ? `Previous ${weekday}` : weekday;
+    options.push({ date, label });
+  }
+  return options;
+}
 
 interface DatePickerProps {
   selectedDate: string;
@@ -12,20 +30,16 @@ interface DatePickerProps {
 
 export function DatePicker({ selectedDate, onDateChange, className }: DatePickerProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [tempDate, setTempDate] = useState(selectedDate);
+  const [draft, setDraft] = useState<{ forDate: string; value: string } | null>(null);
+  const tempDate = draft?.forDate === selectedDate ? draft.value : selectedDate;
   const dropdownRef = useRef<HTMLDivElement>(null);
   const dropdownContentRef = useRef<HTMLDivElement>(null);
   const today = getTodayString();
 
   useEffect(() => {
-    setTempDate(selectedDate);
-  }, [selectedDate]);
-
-  useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setIsOpen(false);
-        setTempDate(selectedDate);
       }
     };
 
@@ -36,7 +50,7 @@ export function DatePicker({ selectedDate, onDateChange, className }: DatePicker
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [isOpen, selectedDate]);
+  }, [isOpen]);
 
   const adjustDropdownPosition = useCallback(() => {
     if (!dropdownContentRef.current) return;
@@ -79,67 +93,6 @@ export function DatePicker({ selectedDate, onDateChange, className }: DatePicker
     }
   }, [isOpen, adjustDropdownPosition]);
 
-  const getQuickDateOptions = () => {
-    const options: { label: string; date: string; isToday: boolean }[] = [];
-
-    // Today
-    options.push({
-      label: 'today',
-      date: getTodayString(),
-      isToday: true
-    });
-
-    // Yesterday
-    options.push({
-      label: 'yesterday',
-      date: getYesterdayString(),
-      isToday: false
-    });
-
-    // Calculate this week's Monday to determine "last week" prefix
-    const todayParts = parseDateString(getTodayString());
-    let thisMonday: Date | null = null;
-    if (todayParts) {
-      const todayDate = new Date(todayParts.year, todayParts.month - 1, todayParts.day);
-      const dow = todayDate.getDay(); // 0=Sun, 1=Mon, ...
-      const diffToMonday = dow === 0 ? 6 : dow - 1;
-      thisMonday = new Date(todayDate);
-      thisMonday.setDate(todayDate.getDate() - diffToMonday);
-    }
-
-    // Recent days, excluding weekends (CME futures don't trade on weekends)
-    let count = 0;
-    let i = 2;
-    while (count < 5) {
-      const dateString = getChicagoDateString(-i);
-      const dateObj = parseDateString(dateString);
-      if (dateObj) {
-        const d = new Date(dateObj.year, dateObj.month - 1, dateObj.day);
-        const dayOfWeek = d.getDay();
-        if (dayOfWeek !== 0 && dayOfWeek !== 6) {
-          const weekday = getWeekdayLabel(dateString);
-          const isPreviousWeek = thisMonday && d < thisMonday;
-          options.push({
-            label: isPreviousWeek ? `Previous ${weekday}` : `${weekday}`,
-            date: dateString,
-            isToday: false
-          });
-          count++;
-        }
-      }
-      i++;
-    }
-
-    // Filter out weekends from today/yesterday as well
-    return options.filter((opt) => {
-      const parts = parseDateString(opt.date);
-      if (!parts) return true;
-      const d = new Date(parts.year, parts.month - 1, parts.day);
-      const dayOfWeek = d.getDay();
-      return dayOfWeek !== 0 && dayOfWeek !== 6;
-    });
-  };
-
   const formatDisplayDate = (dateString: string) => {
     const parts = parseDateString(dateString);
     if (!parts) return dateString;
@@ -156,13 +109,13 @@ export function DatePicker({ selectedDate, onDateChange, className }: DatePicker
   };
 
   const handleDateSelect = () => {
+    if (!tempDate || tempDate === selectedDate) return;
     onDateChange(tempDate);
     setIsOpen(false);
   };
 
   const handleTodayClick = () => {
     const todayStr = getTodayString();
-    setTempDate(todayStr);
     onDateChange(todayStr);
     setIsOpen(false);
   };
@@ -171,7 +124,11 @@ export function DatePicker({ selectedDate, onDateChange, className }: DatePicker
     <div className={`relative ${className}`} ref={dropdownRef}>
       {/* Main Date Display Button */}
       <Button
-        onClick={() => setIsOpen(!isOpen)}
+        aria-expanded={isOpen}
+        onClick={() => {
+          setDraft(null);
+          setIsOpen(!isOpen);
+        }}
         variant={selectedDate === today ? "default" : "secondary"}
         className="flex items-center space-x-2 min-w-[160px] justify-between"
       >
@@ -200,11 +157,10 @@ export function DatePicker({ selectedDate, onDateChange, className }: DatePicker
               <div>
                 <h3 className="text-xs font-mono tracking-widest text-[#8A8F98] uppercase mb-2">Quick selection</h3>
                 <div className="grid grid-cols-3 gap-1">
-                  {getQuickDateOptions().map((option) => (
+                  {getQuickDateOptions(today).map((option) => (
                     <button
                       key={option.date}
                       onClick={() => {
-                        setTempDate(option.date);
                         onDateChange(option.date);
                         setIsOpen(false);
                       }}
@@ -228,14 +184,15 @@ export function DatePicker({ selectedDate, onDateChange, className }: DatePicker
                 <div className="flex items-center space-x-2">
                   <input
                     type="date"
+                    aria-label="Custom date"
                     value={tempDate}
-                    onChange={(e) => setTempDate(e.target.value)}
+                    onChange={(e) => setDraft({ forDate: selectedDate, value: e.target.value })}
                     className="flex-1 px-3 py-2 bg-[#0F0F12] border border-white/[0.10] text-gray-100 rounded-lg text-sm transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-[#5E6AD2]/50 focus:border-[#5E6AD2]/40"
                   />
                   <Button
                     onClick={handleDateSelect}
                     size="sm"
-                    disabled={tempDate === selectedDate}
+                    disabled={!tempDate || tempDate === selectedDate}
                   >
                     Sure
                   </Button>

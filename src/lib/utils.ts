@@ -10,14 +10,13 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-function formatDateInTimeZone(date: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
-}
+// Build an ISO key explicitly: locale formatting order is not an API contract.
+const chicagoDay = new Intl.DateTimeFormat('en-US', {
+  timeZone: CHICAGO_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
 
 export function parseDateString(dateString: string): { year: number; month: number; day: number } | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateString);
@@ -137,13 +136,12 @@ export function formatDateTime(dateTime: string | Date): string {
 }
 
 export function getTodayString(): string {
-  return formatDateInTimeZone(new Date(), CHICAGO_TIME_ZONE);
+  const parts = Object.fromEntries(chicagoDay.formatToParts(new Date()).map(({ type, value }) => [type, value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
 export function getYesterdayString(): string {
-  const now = new Date();
-  now.setDate(now.getDate() - 1);
-  return formatDateInTimeZone(now, CHICAGO_TIME_ZONE);
+  return getChicagoDateString(-1);
 }
 
 export function getCurrentTaipeiDateTime(): string {
@@ -159,12 +157,12 @@ export function getCurrentTaipeiDateTime(): string {
   return formatted.replace(' ', 'T');
 }
 
-export function getChicagoDateString(daysOffset: number = 0): string {
-  const now = new Date();
-  if (daysOffset !== 0) {
-    now.setDate(now.getDate() + daysOffset);
-  }
-  return formatDateInTimeZone(now, CHICAGO_TIME_ZONE);
+// Shift civil dates rather than instants: a day in Chicago can be 23 or 25 hours.
+export function getChicagoDateString(daysOffset = 0, today = getTodayString()): string {
+  if (daysOffset === 0) return today;
+  const day = new Date(`${today}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + daysOffset);
+  return day.toISOString().slice(0, 10);
 }
 
 export function getWeekdayLabel(date: Date | string): string {
